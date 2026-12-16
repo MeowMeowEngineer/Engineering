@@ -4,3 +4,4 @@ models/
 __pycache__/
 *.pt
 *.log
+raytracing/table_*.npz
