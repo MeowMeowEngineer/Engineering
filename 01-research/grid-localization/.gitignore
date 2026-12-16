@@ -1,0 +1,6 @@
+data/
+data_*/
+models/
+__pycache__/
+*.pt
+*.log
