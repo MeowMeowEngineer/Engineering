@@ -3,6 +3,8 @@
 사용법:
   python rt_table.py --variant base  --offsets -0.3 -0.15 0 0.15 0.3 --out table_base.npz
   python rt_table.py --variant shift --offsets -0.2 0 0.2 --out table_shift.npz
+  python rt_table.py --nodes -2.25 -0.75 0.75 2.25 --out table_base_4n.npz   # 노드 4개 배치
+  python rt_table.py --grid 5 --offsets -0.25 0 0.25 --out table_grid5.npz       # 격자 5 m (칸 1.25 m)
 
 방법
 - 사람 몸통(0.4 x 0.25 x 1.7 m 상자) 표면을 약 0.15 m 조각 116개로 나눈다.
@@ -88,7 +90,7 @@ def trace_env(variant):
     tau, valid = p.tau.numpy(), p.valid.numpy()
     th_t, ph_t, th_r, ph_r = (x.numpy() for x in (p.theta_t, p.phi_t, p.theta_r, p.phi_r))
     rows = [(i, j, tau[j, i, k], a[j, i, k], th_t[j, i, k], ph_t[j, i, k], th_r[j, i, k], ph_r[j, i, k])
-            for j in range(3) for i in range(3) for k in range(tau.shape[-1]) if valid[j, i, k]]
+            for j in range(len(NODES_X)) for i in range(len(NODES_X)) for k in range(tau.shape[-1]) if valid[j, i, k]]
     cols = list(zip(*rows))
     names = ["tx", "rx", "tau", "a", "th_t", "ph_t", "th_r", "ph_r"]
     return {f"env_{n}": np.array(c, dtype=(np.complex64 if n == "a" else np.int16 if n in ("tx", "rx") else np.float64))
@@ -96,12 +98,22 @@ def trace_env(variant):
 
 
 def main():
+    global NODES_X
     ap = argparse.ArgumentParser()
     ap.add_argument("--variant", default="base")
     ap.add_argument("--offsets", type=float, nargs="+", default=[-0.3, -0.15, 0.0, 0.15, 0.3])
     ap.add_argument("--out", default="table_base.npz")
     ap.add_argument("--limit", type=int, default=0)
+    ap.add_argument("--nodes", type=float, nargs="+", default=list(NODES_X), help="노드 x 위치 [m]")
+    ap.add_argument("--grid", type=float, default=0.0,
+                    help="격자 한 변 [m] (4x4칸, 교실 중앙 y=4.25 기준). 0이면 6 m(칸 1.5 m)")
     a = ap.parse_args()
+    NODES_X = tuple(a.nodes)
+    cell_x, cell_y = CELL_X, CELL_Y
+    if a.grid:
+        c = a.grid / 4
+        cell_x = tuple((k - 1.5) * c for k in range(4))
+        cell_y = tuple(4.25 + (k - 1.5) * c for k in range(4))
     t0 = time.time()
 
     env = trace_env(a.variant)
@@ -110,12 +122,12 @@ def main():
     pc, pn, parea, pface = patch_geometry()
     n_patch = len(pc)
     jobs = [(cx + ox, cy + oy, c_i, rot)
-            for c_i, (cy, cx) in enumerate([(cy, cx) for cy in CELL_Y for cx in CELL_X])
+            for c_i, (cy, cx) in enumerate([(cy, cx) for cy in cell_y for cx in cell_x])
             for ox in a.offsets for oy in a.offsets for rot in ROTS]
     if a.limit:
         jobs = jobs[:a.limit]
     n = len(jobs)
-    shape = (n, n_patch, 3, PMAX)
+    shape = (n, n_patch, len(NODES_X), PMAX)
     out = {k: np.zeros(shape, np.float32) for k in ("tau", "th_t", "ph_t", "th_r", "ph_r")}
     out["a"] = np.zeros(shape, np.complex64)
     out["valid"] = np.zeros(shape, bool)

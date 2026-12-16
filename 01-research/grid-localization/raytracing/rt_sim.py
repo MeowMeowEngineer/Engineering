@@ -54,15 +54,19 @@ def _unit(theta, phi):
     return np.stack([np.sin(theta) * np.cos(phi), np.sin(theta) * np.sin(phi), np.cos(theta)], -1)
 
 
-def beam_amp(theta, phi, node_i, radar):
-    """Sionna 각도(천정각, x축 기준 방위각) -> 노드 빔 진폭 이득. node_i는 스칼라 또는 배열."""
+def beam_amp(theta, phi, node_i, radar, rx=False):
+    """Sionna 각도(천정각, x축 기준 방위각) -> 노드 빔 진폭 이득. node_i는 스칼라 또는 배열.
+    rx=True이고 radar.rx_hpbw_deg가 있으면 수신 안테나(배열 소자) 빔폭을 쓴다."""
     k = _unit(theta, phi)
     tilt = np.asarray(radar.node_tilt_deg)[node_i]
     az = np.degrees(np.arctan2(k[..., 0], k[..., 1])) - tilt
     el = np.degrees(np.arcsin(np.clip(k[..., 2], -1, 1)))
     hpbw, sl = radar.beam
+    if rx and radar.rx_hpbw_deg:
+        hpbw = radar.rx_hpbw_deg
     power = np.exp(-4 * np.log(2) * (az ** 2 + el ** 2) / hpbw ** 2)
-    return (15.0 / hpbw) * np.sqrt(np.maximum(power, 10 ** (sl / 10)))
+    g0 = 15.0 / hpbw if radar.beam_gain_loss else 1.0
+    return g0 * np.sqrt(np.maximum(power, 10 ** (sl / 10)))
 
 
 def person_pairs(T, r, radar, chest_plus_y):
@@ -75,7 +79,10 @@ def person_pairs(T, r, radar, chest_plus_y):
     u = _unit(d["th_r"], d["ph_r"])                                     # [patch, node, P, 3]
     cos = np.einsum("kc,knpc->knp", nw, u)
     ok = d["valid"] & (cos > 0)
-    G = beam_amp(d["th_t"], d["ph_t"], np.arange(3)[None, :, None], radar)
+    nodes = np.arange(d["a"].shape[1])[None, :, None]
+    Gt = beam_amp(d["th_t"], d["ph_t"], nodes, radar)
+    Gr = beam_amp(d["th_t"], d["ph_t"], nodes, radar, rx=True)
+    kx = _unit(d["th_t"], d["ph_t"])[..., 0]                            # 노드에서 본 조각 방향의 x 성분
     face = T.pface
     chest = 0 if chest_plus_y else 1
     mv = np.where(face == chest, MV["chest"], np.where(face == 1 - chest, MV["back"],
@@ -86,7 +93,7 @@ def person_pairs(T, r, radar, chest_plus_y):
         ai, aj = d["a"][:, i], d["a"][:, j]                             # [patch, P]
         A = (ai[:, :, None] * aj[:, None, :] * amp_scale[:, None, None]
              * np.sqrt(np.clip(cos[:, i, :, None] * cos[:, j, None, :], 0, None))
-             * G[:, i, :, None] * G[:, j, None, :])
+             * Gt[:, i, :, None] * Gr[:, j, None, :])
         A = A * (ok[:, i, :, None] & ok[:, j, None, :])
         mag = np.abs(A).ravel()
         if mag.max() == 0:
@@ -100,6 +107,7 @@ def person_pairs(T, r, radar, chest_plus_y):
             L0=C * (d["tau"][kk, i, pi].astype(np.float64) + d["tau"][kk, j, pj]),
             br=-mv[kk] * (cos[kk, i, pi] + cos[kk, j, pj]),
             sw=-(u[kk, i, pi, :2] + u[kk, j, pj, :2]),
+            kx=kx[kk, j, pj],
         )
     return out
 
@@ -130,19 +138,29 @@ def _range_kernel(L0, A, radar, PAD, NB):
 _ENV_CACHE = {}
 
 
+def steering(kx, radar):
+    """수신 배열 소자별 위상 [P, 소자]. 소자는 노드 중심 기준 x축으로 rx_el_spacing 파장 간격.
+    소자 위치 d만큼 조각 쪽으로 가까우면 경로가 d*kx만큼 짧다(신호는 exp(+j 2 pi L / lambda) 규약)."""
+    n = radar.n_rx_el
+    d = (np.arange(n) - (n - 1) / 2) * radar.rx_el_spacing          # 파장 단위
+    return np.exp(-1j * 2 * np.pi * np.outer(kx, d))
+
+
 def env_profiles(T, radar, PAD, NB):
     """빈 교실 노드 간 경로의 거리 응답 (정지, 링크별 [NB]). 빔 설정별로 한 번만 계산."""
-    key = (id(T), radar.beam, tuple(radar.node_tilt_deg))
+    key = (id(T), radar.beam, tuple(radar.node_tilt_deg), radar.n_rx_el, radar.rx_hpbw_deg, radar.rx_el_spacing)
     if key not in _ENV_CACHE:
         lam = C / radar.fc
         E = T.env
-        g = beam_amp(E["th_t"], E["ph_t"], E["tx"], radar) * beam_amp(E["th_r"], E["ph_r"], E["rx"], radar)
+        g = beam_amp(E["th_t"], E["ph_t"], E["tx"], radar) * beam_amp(E["th_r"], E["ph_r"], E["rx"], radar, rx=True)
+        kx = _unit(E["th_r"], E["ph_r"])[..., 0]
         prof = {}
         for pth in radar.paths:
             m = (E["tx"] == pth[0]) & (E["rx"] == pth[1])
             L0 = C * E["tau"][m]
             A = np.conj(E["a"][m]) * g[m] * np.exp(1j * 2 * np.pi * L0 / lam)
-            prof[pth] = _range_kernel(L0, A, radar, PAD, NB).sum(0)
+            K = _range_kernel(L0, A, radar, PAD, NB)                              # [P, NB]
+            prof[pth] = (steering(kx[m], radar).T @ K)                             # [소자, NB]
         _ENV_CACHE[key] = prof
     return _ENV_CACHE[key]
 
@@ -154,7 +172,8 @@ def simulate_rt(rng, T, radar: RadarConfig, snr_db, people=None):
     PAD = 5
     NB = N + 2 * PAD + 1
     env = env_profiles(T, radar, PAD, NB)
-    acc = {pth: np.repeat(env[pth][None], M, 0) for pth in radar.paths}   # [M, NB]
+    NE = radar.n_rx_el
+    acc = {pth: np.repeat(env[pth].reshape(1, -1), M, 0) for pth in radar.paths}   # [M, 소자*NB]
 
     cells, runs = people if people is not None else sample_people(rng, T)
     labels = np.zeros(16, np.float32)
@@ -172,6 +191,7 @@ def simulate_rt(rng, T, radar: RadarConfig, snr_db, people=None):
             if pr is None:
                 continue
             K = _range_kernel(pr["L0"], np.conj(pr["A"]), radar, PAD, NB)              # [P, NB]
+            K = (steering(pr["kx"], radar)[:, :, None] * K[:, None, :]).reshape(len(K), NE * NB)
             L = pr["L0"][:, None] + pr["br"][:, None] * b[None] + pr["sw"] @ sway.T    # [P, M]
             acc[pth] += np.exp(1j * 2 * np.pi * L / lam).T @ K
 
@@ -179,11 +199,15 @@ def simulate_rt(rng, T, radar: RadarConfig, snr_db, people=None):
     sigma = a_ref / np.sqrt(2) * 10 ** (-snr_db / 20)
     out = []
     for pth in radar.paths:
-        rp = acc[pth][:, PAD:PAD + N // 2] * np.exp(1j * rng.normal(0, 0.003, M))[:, None]
-        noise = sigma * (rng.normal(size=(M, N)) + 1j * rng.normal(size=(M, N)))
-        rp = rp + np.fft.fft(noise * _hann_periodic(N), axis=1)[:, : N // 2]
-        out.append(rp.T.astype(np.complex64))
-    return np.stack(out), labels, pos
+        jit = np.exp(1j * rng.normal(0, 0.003, M))[:, None]
+        els = []
+        for e in range(NE):
+            rp = acc[pth][:, e * NB + PAD:e * NB + PAD + N // 2] * jit
+            noise = sigma * (rng.normal(size=(M, N)) + 1j * rng.normal(size=(M, N)))
+            rp = rp + np.fft.fft(noise * _hann_periodic(N), axis=1)[:, : N // 2]
+            els.append(rp.T.astype(np.complex64))
+        out.append(els[0] if NE == 1 else np.stack(els))
+    return np.stack(out), labels, pos   # [P, R, M] 또는 [P, 소자, R, M]
 
 
 _TABLE = None
@@ -194,9 +218,27 @@ def init_worker(path, split=None):
     _TABLE = RTTable(path, split)
 
 
+def table_node_x(path):
+    """경로 목록에 저장된 노드 x 위치."""
+    return tuple(float(x) for x in np.load(path)["node_pos"][:, 0])
+
+
+def fan_tilts(node_x, tilt):
+    """노드 x 위치에 비례하는 부채꼴 기울기. 가장 바깥 노드가 tilt도(양수 = 바깥쪽, 음수 = 안쪽)."""
+    xm = max(abs(x) for x in node_x)
+    return tuple(float(tilt * x / xm) for x in node_x)
+
+
 def generate_one_rt(seed, radar=None, snr_range=(10.0, 40.0)):
     radar = radar or RadarConfig()
     rng = np.random.default_rng(seed)
     snr = rng.uniform(*snr_range)
     rp, y, pos = simulate_rt(rng, _TABLE, radar, snr)
+    if radar.n_rx_el > 1:
+        # 소자 축 FFT로 각도 빔을 만든다 -> 특징 [경로 x 각도, 거리, 호흡 주파수]
+        P, NE, R, M = rp.shape
+        # 소자 위상이 exp(-j 2 pi d kx)이므로 역FFT를 쓰면 각도 빈 k가 kx = 2 * spacing * k / n_angle에 놓인다
+        ang = np.fft.fftshift(np.fft.ifft(rp, n=radar.n_angle, axis=1), axes=1) * radar.n_angle / np.sqrt(NE)
+        f = features(ang.reshape(P * radar.n_angle, R, M), radar)
+        return f, y, pos, np.nan, np.nan, snr
     return features(rp, radar), y, pos, np.nan, np.nan, snr

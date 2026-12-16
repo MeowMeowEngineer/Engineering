@@ -35,6 +35,11 @@ class RadarConfig:
     use_bistatic: bool = True    # False면 단일상태 3경로만 사용
     range_crop: tuple = (1.3, 9.2)     # 특징으로 쓸 (경로 길이/2) 구간 [m]. 1.3 m 미만은 벽 반사 누설
     breath_band: tuple = (0.1, 0.8)    # 호흡 대역 [Hz]
+    n_rx_el: int = 1             # 레이트레이싱 전용: 노드마다 수신 안테나 수 (x축 배열, 각도 FFT)
+    rx_el_spacing: float = 0.5   # 수신 안테나 간격 [파장]
+    rx_hpbw_deg: float = 0.0     # 수신 안테나 빔폭. 0이면 송신 빔폭과 같음
+    n_angle: int = 8             # 각도 FFT 점 수 (n_rx_el > 1일 때)
+    beam_gain_loss: bool = True  # 레이트레이싱 전용: False면 빔폭이 넓어도 안테나 이득을 15도와 같게 둠 (SNR 효과 분리용)
 
     @property
     def beam(self):

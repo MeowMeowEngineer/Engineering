@@ -21,7 +21,6 @@ import torch.nn as nn
 from baseline import backprojection_scores, predict_topk, projection_matrix
 from radar_sim import RadarConfig, SceneConfig
 
-MONO = [0, 4, 8]  # 9경로 순서 (i,j) = (0,0),(0,1),...,(2,2) 에서 단일상태 위치
 torch.set_num_threads(4)
 
 
@@ -142,7 +141,8 @@ def main():
     ap.add_argument("--seeds", type=int, nargs="+", default=[0])
     ap.add_argument("--data", default="data")
     ap.add_argument("--beam", type=float, default=15.0)
-    ap.add_argument("--tilt", type=float, default=16.0)
+    ap.add_argument("--tilt", type=float, default=16.0, help="가장 바깥 노드 기울기 [도], 안쪽 노드는 x에 비례")
+    ap.add_argument("--node-x", type=float, nargs="+", default=list(RadarConfig.node_x))
     ap.add_argument("--tests", nargs="+", default=["test", "test_shift"])
     ap.add_argument("--models", nargs="+", default=["dl_9path", "dl_mono"])
     ap.add_argument("--out", default="results.json")
@@ -151,8 +151,11 @@ def main():
     tr, va = load("train", a.data), load("val", a.data)
     tests = {tn: load(tn, a.data) for tn in a.tests}
     centers = SceneConfig().cell_centers()
-    rk = dict(beam_hpbw_deg=a.beam, node_tilt_deg=(-a.tilt, 0.0, a.tilt))
+    xm = max(abs(x) for x in a.node_x)
+    rk = dict(beam_hpbw_deg=a.beam, node_x=tuple(a.node_x),
+              node_tilt_deg=tuple(a.tilt * x / xm for x in a.node_x))
     radar9 = RadarConfig(**rk)
+    MONO = [k for k, (i, j) in enumerate(radar9.paths) if i == j]   # 단일상태 경로 위치
     radar_m = RadarConfig(use_bistatic=False, **rk)
     W9 = projection_matrix(radar9, SceneConfig())
     Wm = projection_matrix(radar_m, SceneConfig())
