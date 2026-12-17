@@ -41,7 +41,19 @@ def gen(pool, radar, s0, n, snr_range=(10.0, 40.0)):
 def summarize(m):
     sc = m["single_by_cell"]
     return dict(exact=m["exact"], cell_f1=m["cell_f1"], by_k=m["by_k"], by_snr=m["by_snr"],
-                single_by_cell=sc, single_mean=float(np.nanmean(sc)))
+                single_by_cell=sc, single_mean=float(np.nanmean(sc)),
+                single_err_m_median=m.get("single_err_m_median"))
+
+
+def single_person(scores, d, centers, n_side):
+    """1명 표본에서 점수 최대 칸으로 위치를 고를 때의 오차. 칸 수가 달라도 비교할 수 있게 m 단위로 낸다."""
+    one = d["Y"].sum(1) == 1
+    pred = scores[one].argmax(1)
+    true = d["Y"][one].argmax(1)
+    err = np.linalg.norm(centers[pred] - d["pos"][one, 0], axis=1)
+    cheb = np.maximum(np.abs(pred // n_side - true // n_side), np.abs(pred % n_side - true % n_side))
+    return dict(cell_acc=float((pred == true).mean()), within1=float((cheb <= 1).mean()),
+                err_mean=float(err.mean()), err_median=float(np.median(err)), err_p90=float(np.percentile(err, 90)))
 
 
 def main():
@@ -62,6 +74,7 @@ def main():
     ap.add_argument("--jitter", type=float, default=0.003, help="프레임마다 위상 흔들림 [rad]")
     ap.add_argument("--sidelobe", type=float, default=-25.0, help="부엽 수준 [dB]")
     ap.add_argument("--grid", type=float, default=6.0, help="격자 한 변 [m] (경로 목록과 같아야 함)")
+    ap.add_argument("--cells", type=int, default=4, help="격자 한 변의 칸 수 (경로 목록과 같아야 함)")
     ap.add_argument("--out", default=os.path.join(ROOT, "sweep_beam.json"))
     a = ap.parse_args()
 
@@ -74,13 +87,14 @@ def main():
     path = os.path.join(HERE, a.table)
     node_x = rt_sim.table_node_x(path)
     res = json.load(open(a.out)) if os.path.exists(a.out) else {}
-    scene = SceneConfig(cell=a.grid / 4, grid_y0=4.25 - 1.5 * a.grid / 4)
+    c = a.grid / a.cells
+    scene = SceneConfig(grid_rows=a.cells, grid_cols=a.cells, cell=c, grid_y0=4.25 - (a.cells - 1) / 2 * c)
     centers = scene.cell_centers()
     p_tr = Pool(4, initializer=rt_sim.init_worker, initargs=(path, "train"))
     p_te = Pool(4, initializer=rt_sim.init_worker, initargs=(path, "test"))
     for hpbw in a.hpbw:
         for tilt in a.tilt:
-            key = ("4n_" if "_4n" in a.table else "") + (f"grid{a.grid:g}_" if a.grid != 6.0 else "") \
+            key = ("4n_" if "_4n" in a.table else "") + (f"cells{a.cells}_" if a.cells != 4 else "") + (f"grid{a.grid:g}_" if a.grid != 6.0 else "") \
                 + f"hpbw{hpbw:g}_tilt{tilt:g}" + (f"_rx{a.rx_el}x{a.rx_hpbw:g}" if a.rx_el > 1 else "") \
                 + ("_nogainloss" if a.no_gain_loss else "") + (f"_snr{a.snr_shift:+g}" if a.snr_shift and not a.snr_range else "") \
                 + (f"_snr{a.snr_range[0]:g}-{a.snr_range[1]:g}" if a.snr_range else "") \
@@ -100,7 +114,7 @@ def main():
             t_gen = time.time() - t0
             r = dict(hpbw=hpbw, tilt=tilt, node_x=node_x, node_tilt=radar.node_tilt_deg, rx_el=a.rx_el,
                      rx_hpbw=a.rx_hpbw or hpbw, gain_loss=not a.no_gain_loss,
-                     grid=a.grid, table=a.table, snr_shift=a.snr_shift, snr_range=list(snr_range),
+                     grid=a.grid, cells=a.cells, table=a.table, snr_shift=a.snr_shift, snr_range=list(snr_range),
                      jitter=a.jitter, sidelobe=a.sidelobe)
             # 역투영은 각도를 쓰지 않는다: 각도 빈 전력을 더해 경로별 전력으로 되돌린다
             Xbp = te["X"].reshape(len(te["X"]), -1, A, *te["X"].shape[2:]).sum(2)
@@ -109,6 +123,7 @@ def main():
             for name, sel, rc in [("bp_9path", slice(None), radar_m.__class__(**rk)), ("bp_mono", mono_p, radar_m)]:
                 s = backprojection_scores(Xbp[:, sel], projection_matrix(rc, scene))
                 r[name] = summarize(metrics(oracle_topk(s, te["Y"]), te["Y"], te["snr"], centers, te["pos"]))
+                r[name]["single"] = single_person(s, te, centers, a.cells)
             for name, sel in [("dl_9path", slice(None)), ("dl_mono", mono)]:
                 model = train_model(preprocess(tr["X"][:, sel]), tr["Y"], preprocess(va["X"][:, sel]), va["Y"],
                                     a.epochs, seed=0)
@@ -116,6 +131,7 @@ def main():
                 r[name] = summarize(metrics((prob > 0.5).astype(np.float32), te["Y"], te["snr"], centers, te["pos"]))
                 r[name + "_oracle"] = summarize(metrics(oracle_topk(prob, te["Y"]), te["Y"], te["snr"], centers,
                                                         te["pos"]))
+                r[name]["single"] = single_person(prob, te, centers, a.cells)
             r["sec"] = time.time() - t0
             res[key] = r
             json.dump(res, open(a.out, "w"), indent=1, ensure_ascii=False)

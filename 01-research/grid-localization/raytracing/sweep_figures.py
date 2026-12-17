@@ -180,7 +180,53 @@ def fig_hw(out):
     fig_cells(res, ["test", "test_shift"], ["같은 교실 (벽돌 0.2 m)", "벽이 바뀐 교실 (콘크리트 0.1 m)"], out)
 
 
+
+def fig_density(out):
+    """같은 6 m 격자를 더 잘게 나눌 때의 정확도와 1명 위치 오차 (장비 SNR, 기존 배치)."""
+    from figures import SERIES
+    res = sorted(json.load(open(os.path.join(ROOT, "sweep_cells.json"))).values(), key=lambda r: r["cells"])
+    big = os.path.join(ROOT, "sweep_cells_24k.json")
+    big = list(json.load(open(big)).values()) if os.path.exists(big) else []
+    c = np.array([6 / r["cells"] for r in res])
+    lab = [f"{r['cells']}x{r['cells']}\n{6 / r['cells']:.2f} m" for r in res]
+    fig, (a1, a2) = plt.subplots(1, 2, figsize=(11, 4.0), constrained_layout=True)
+    series = [("완전 일치 (사람 수 모름)", [r["dl_9path"]["exact"] for r in res], SERIES[0]),
+              ("1명: 칸 정답", [r["dl_9path"]["single"]["cell_acc"] for r in res], SERIES[1]),
+              ("1명: 1칸 이내", [r["dl_9path"]["single"]["within1"] for r in res], SERIES[2])]
+    for name, v, col in series:
+        a1.plot(c, 100 * np.array(v), marker="o", color=col, lw=2, ms=5, label=name)
+    for b in big:
+        cb = 6 / b["cells"]
+        for v, col in [(b["dl_9path"]["exact"], SERIES[0]), (b["dl_9path"]["single"]["cell_acc"], SERIES[1])]:
+            a1.plot([cb], [100 * v], marker="D", color=col, ms=7, mfc="white", mew=2)
+        a1.annotate("학습 4배", (cb, 100 * b["dl_9path"]["exact"]), xytext=(8, 0), textcoords="offset points",
+                    va="center", fontsize=8, color=SERIES[0])
+    a1.set_ylabel("[%]"); a1.set_ylim(0, 103)
+    a1.legend(frameon=False, fontsize=8, loc="lower left")
+    a1.set_title("정확도 (CNN 9경로)", fontsize=10)
+    floor = 0.2 * c * (4 + 4 * np.sqrt(2)) / 9          # 칸 중심을 정확히 맞혀도 남는 오차 (칸 안 위치 ±0.2칸)
+    a2.plot(c, [r["dl_9path"]["single"]["err_mean"] for r in res], marker="o", color=SERIES[0], lw=2, ms=5,
+            label="CNN 9경로")
+    a2.plot(c, [r["bp_9path"]["single"]["err_mean"] for r in res], marker="o", color="#999999", lw=2, ms=5,
+            label="역투영 9경로")
+    a2.plot(c, floor, ls="--", color=SERIES[1], lw=1.5, label="칸을 모두 맞힐 때의 오차")
+    for b in big:
+        a2.plot([6 / b["cells"]], [b["dl_9path"]["single"]["err_mean"]], marker="D", color=SERIES[0], ms=7,
+                mfc="white", mew=2, label="CNN, 학습 4배")
+    a2.set_ylabel("1명 위치 오차 평균 [m]"); a2.set_ylim(0, None)
+    a2.legend(frameon=False, fontsize=8)
+    a2.set_title("1명 위치 오차 (예측 칸 중심 - 실제 위치)", fontsize=10)
+    for ax in (a1, a2):
+        ax.set_xticks(c, lab); ax.set_xlim(1.6, 0.4)
+        ax.set_xlabel("칸 수 (칸 한 변)")
+        ax.grid(axis="y", color="#e6e6e6", lw=0.8); ax.set_axisbelow(True)
+    fig.savefig(out)
+    print("저장", out)
+
+
 if __name__ == "__main__":
+    if os.path.exists(os.path.join(ROOT, "sweep_cells.json")):
+        fig_density(os.path.join(ROOT, "figures", "density.png"))
     if os.path.exists(os.path.join(ROOT, "results_rt_hw.json")):
         fig_hw(os.path.join(ROOT, "figures", "hw_cells.png"))
     fig_levers(os.path.join(ROOT, "figures", "levers.png"))

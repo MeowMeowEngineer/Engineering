@@ -40,8 +40,9 @@ class RTTable:
         self.pn, self.parea, self.pface = z["patch_n"], z["patch_area"], z["patch_face"]
         self.d = {k: z[k] for k in ("tau", "a", "th_t", "ph_t", "th_r", "ph_r", "valid")}
         self.env = {k[4:]: z[k] for k in z.files if k.startswith("env_")}
+        self.n_cells = int(self.runs[:, 2].max()) + 1
         self.by_cell = []
-        for c in range(16):
+        for c in range(self.n_cells):
             idx = np.where(self.runs[:, 2] == c)[0]
             if split is not None:
                 perm = np.random.default_rng(1000 + c).permutation(idx)
@@ -115,7 +116,7 @@ def person_pairs(T, r, radar, chest_plus_y):
 def sample_people(rng, T, person_probs=(0.1, 0.4, 0.3, 0.2), min_dist=0.45):
     k = rng.choice(len(person_probs), p=person_probs)
     for _ in range(50):
-        cells = rng.choice(16, size=k, replace=False)
+        cells = rng.choice(T.n_cells, size=k, replace=False)
         runs = [int(rng.choice(T.by_cell[c])) for c in cells]
         pos = T.runs[runs, :2]
         if k < 2 or min(np.linalg.norm(pos[a] - pos[b]) for a in range(k) for b in range(a + 1, k)) > min_dist:
@@ -176,7 +177,7 @@ def simulate_rt(rng, T, radar: RadarConfig, snr_db, people=None):
     acc = {pth: np.repeat(env[pth].reshape(1, -1), M, 0) for pth in radar.paths}   # [M, 소자*NB]
 
     cells, runs = people if people is not None else sample_people(rng, T)
-    labels = np.zeros(16, np.float32)
+    labels = np.zeros(T.n_cells, np.float32)
     pos = np.full((3, 2), np.nan, np.float32)
     for n, (c, r) in enumerate(zip(cells, runs)):
         labels[c] = 1

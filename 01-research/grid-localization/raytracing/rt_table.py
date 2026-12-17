@@ -5,6 +5,7 @@
   python rt_table.py --variant shift --offsets -0.2 0 0.2 --out table_shift.npz
   python rt_table.py --nodes -2.25 -0.75 0.75 2.25 --out table_base_4n.npz   # 노드 4개 배치
   python rt_table.py --grid 5 --offsets -0.25 0 0.25 --out table_grid5.npz       # 격자 5 m (칸 1.25 m)
+  python rt_table.py --grid 6 --cells 8 --offsets -0.15 0 0.15 --rots 0 90 --out table_c8.npz   # 8x8칸 (0.75 m)
 
 방법
 - 사람 몸통(0.4 x 0.25 x 1.7 m 상자) 표면을 약 0.15 m 조각 116개로 나눈다.
@@ -105,15 +106,18 @@ def main():
     ap.add_argument("--out", default="table_base.npz")
     ap.add_argument("--limit", type=int, default=0)
     ap.add_argument("--nodes", type=float, nargs="+", default=list(NODES_X), help="노드 x 위치 [m]")
+    ap.add_argument("--cells", type=int, default=4, help="격자 한 변의 칸 수 (--grid와 함께)")
+    ap.add_argument("--rots", type=float, nargs="+", default=list(ROTS), help="사람 방향 [도]")
     ap.add_argument("--grid", type=float, default=0.0,
                     help="격자 한 변 [m] (4x4칸, 교실 중앙 y=4.25 기준). 0이면 6 m(칸 1.5 m)")
     a = ap.parse_args()
     NODES_X = tuple(a.nodes)
     cell_x, cell_y = CELL_X, CELL_Y
     if a.grid:
-        c = a.grid / 4
-        cell_x = tuple((k - 1.5) * c for k in range(4))
-        cell_y = tuple(4.25 + (k - 1.5) * c for k in range(4))
+        n = a.cells
+        c = a.grid / n
+        cell_x = tuple((k - (n - 1) / 2) * c for k in range(n))
+        cell_y = tuple(4.25 + (k - (n - 1) / 2) * c for k in range(n))
     t0 = time.time()
 
     env = trace_env(a.variant)
@@ -123,7 +127,7 @@ def main():
     n_patch = len(pc)
     jobs = [(cx + ox, cy + oy, c_i, rot)
             for c_i, (cy, cx) in enumerate([(cy, cx) for cy in cell_y for cx in cell_x])
-            for ox in a.offsets for oy in a.offsets for rot in ROTS]
+            for ox in a.offsets for oy in a.offsets for rot in a.rots]
     if a.limit:
         jobs = jobs[:a.limit]
     n = len(jobs)
