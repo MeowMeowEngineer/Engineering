@@ -38,6 +38,7 @@ if __name__ == "__main__":
     ap.add_argument("--suffix", default="", help="경로 목록 이름 뒤에 붙는 말 (예: _4n -> table_base_4n.npz)")
     ap.add_argument("--beam", type=float, default=15.0)
     ap.add_argument("--tilt", type=float, default=16.0, help="가장 바깥 노드 기울기 [도]")
+    ap.add_argument("--snr-range", type=float, nargs=2, default=[10.0, 40.0], help="기준 SNR 범위 [dB]")
     a = ap.parse_args()
     node_x = rt_sim.table_node_x(os.path.join(HERE, SPLITS["train"][2].replace(".npz", a.suffix + ".npz")))
     radar = RadarConfig(node_x=node_x, node_tilt_deg=rt_sim.fan_tilts(node_x, a.tilt), beam_hpbw_deg=a.beam)
@@ -49,7 +50,7 @@ if __name__ == "__main__":
         n = int(n * a.frac)
         with Pool(4, initializer=rt_sim.init_worker, initargs=(os.path.join(HERE, table), split)) as pool:
             res = []
-            for k, r in enumerate(pool.imap(partial(rt_sim.generate_one_rt, radar=radar), range(s0, s0 + n), chunksize=32)):
+            for k, r in enumerate(pool.imap(partial(rt_sim.generate_one_rt, radar=radar, snr_range=tuple(a.snr_range)), range(s0, s0 + n), chunksize=32)):
                 res.append(r)
                 if (k + 1) % 2000 == 0:
                     print(f"  {name} {k + 1}/{n}", flush=True)

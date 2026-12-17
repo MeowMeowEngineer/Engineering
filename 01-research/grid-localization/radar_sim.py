@@ -39,6 +39,7 @@ class RadarConfig:
     rx_el_spacing: float = 0.5   # 수신 안테나 간격 [파장]
     rx_hpbw_deg: float = 0.0     # 수신 안테나 빔폭. 0이면 송신 빔폭과 같음
     n_angle: int = 8             # 각도 FFT 점 수 (n_rx_el > 1일 때)
+    phase_jitter_rad: float = 0.003  # 레이트레이싱 전용: 프레임마다 공통 위상 흔들림 [rad, 표준편차]
     beam_gain_loss: bool = True  # 레이트레이싱 전용: False면 빔폭이 넓어도 안테나 이득을 15도와 같게 둠 (SNR 효과 분리용)
 
     @property

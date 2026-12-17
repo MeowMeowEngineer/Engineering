@@ -199,7 +199,7 @@ def simulate_rt(rng, T, radar: RadarConfig, snr_db, people=None):
     sigma = a_ref / np.sqrt(2) * 10 ** (-snr_db / 20)
     out = []
     for pth in radar.paths:
-        jit = np.exp(1j * rng.normal(0, 0.003, M))[:, None]
+        jit = np.exp(1j * rng.normal(0, radar.phase_jitter_rad, M))[:, None]
         els = []
         for e in range(NE):
             rp = acc[pth][:, e * NB + PAD:e * NB + PAD + N // 2] * jit

@@ -167,7 +167,22 @@ def fig_levers(out):
     print("저장", out)
 
 
+
+def fig_hw(out):
+    """실제 장비 SNR(2 dBm, 21 dBi)에서 같은 교실과 벽이 바뀐 교실의 1명 칸별 정답률 (본 실험 규모)."""
+    r = json.load(open(os.path.join(ROOT, "results_rt_hw.json")))
+    res = {}
+    for tn in ("test", "test_shift"):
+        runs = [x[tn]["threshold"] for x in r["dl_9path"]]
+        res[tn] = dict(hpbw=15, node_x=(-1.5, 0.0, 1.5), node_tilt=(-16.0, 0.0, 16.0),
+                       dl_9path=dict(single_by_cell=list(np.mean([x["single_by_cell"] for x in runs], 0)),
+                                     exact=float(np.mean([x["exact"] for x in runs]))))
+    fig_cells(res, ["test", "test_shift"], ["같은 교실 (벽돌 0.2 m)", "벽이 바뀐 교실 (콘크리트 0.1 m)"], out)
+
+
 if __name__ == "__main__":
+    if os.path.exists(os.path.join(ROOT, "results_rt_hw.json")):
+        fig_hw(os.path.join(ROOT, "figures", "hw_cells.png"))
     fig_levers(os.path.join(ROOT, "figures", "levers.png"))
     J = lambda f: json.load(open(os.path.join(ROOT, f)))  # noqa: E731
     if os.path.exists(os.path.join(ROOT, "sweep_4n.json")) and os.path.exists(os.path.join(ROOT, "sweep_grid.json")):
